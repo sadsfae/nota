@@ -48,6 +48,9 @@ Item {
   // One-shot: skip the noteFile load that races the save-as write after the
   // default path switches (setPath starts an async read of the new path).
   property bool skipNextLoad: false
+  // Hold a config-side defaultPath change while a draft is unsaved: the draft
+  // stays bound to its original file until it is saved or discarded.
+  property string pendingDefaultPath: ""
 
   property string defaultPath: ""
   property int autosaveMs: 400
@@ -90,17 +93,31 @@ Item {
 
   function applyConfig(raw) {
     var cfg = Store.normalizeConfig(root.parseLoose(raw), root.home)
-    // A dirty draft means the last write failed; keep the edits. Arming
-    // skipNextLoad also covers a changed defaultPath, whose repath starts a
-    // load of the new path that would otherwise clobber the draft.
-    if (root.dirty && cfg.defaultPath !== root.defaultPath) root.skipNextLoad = true
-    root.defaultPath = cfg.defaultPath
+    if (root.dirty && cfg.defaultPath !== root.defaultPath) {
+      // A dirty draft must not follow a new write destination: keep it bound
+      // to its original file until it is saved or explicitly discarded, so
+      // autosave or closing cannot overwrite the newly selected note.
+      root.pendingDefaultPath = cfg.defaultPath
+      root.skipNextLoad = true
+    } else {
+      root.defaultPath = cfg.defaultPath
+    }
     root.autosaveMs = cfg.autosaveMs
     root.rememberPosition = cfg.rememberPosition
     root.ready = true
     // A dirty draft means the last write failed; keep the edits instead of
     // reloading the file and losing them.
     if (!root.dirty) noteFile.reload()
+  }
+
+  // The held path change lands once the draft is saved or discarded; the
+  // repath then loads the newly selected note.
+  onDirtyChanged: {
+    if (!root.dirty && root.pendingDefaultPath) {
+      root.skipNextLoad = false
+      root.defaultPath = root.pendingDefaultPath
+      root.pendingDefaultPath = ""
+    }
   }
 
   function saveConfig() {
@@ -154,6 +171,7 @@ Item {
       // The repath starts an async read of the destination that can beat the
       // write above; skip that load so it cannot clobber the editor with the
       // destination's old (or missing) content.
+      root.pendingDefaultPath = ""
       root.skipNextLoad = true
       root.defaultPath = target
       root.saveConfig()
