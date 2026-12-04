@@ -38,7 +38,10 @@ Item {
   // dirty is computed from what is known to be on disk, so it also clears
   // when the user reverts to the last saved text without another write
   // (FileView.setText no-ops on equal content and never emits saved()).
-  readonly property bool dirty: root.ready && Store.needsWrite(root.draft, root.lastSavedText)
+  // An oversized draft counts as dirty: it cannot be written without losing
+  // the part beyond the cap, and the user must shrink it or save elsewhere.
+  readonly property bool oversizedDraft: Store.oversized(root.draft)
+  readonly property bool dirty: root.ready && (Store.needsWrite(root.draft, root.lastSavedText) || root.oversizedDraft)
 
   // Content known to be on disk for the current note path.
   property string lastSavedText: ""
@@ -98,21 +101,19 @@ Item {
 
   function applyConfig(raw) {
     var cfg = Store.normalizeConfig(root.parseLoose(raw), root.home)
-    if (root.dirty && cfg.defaultPath !== root.defaultPath) {
-      // A dirty draft must not follow a new write destination: keep it bound
-      // to its original file until it is saved or explicitly discarded, so
-      // autosave or closing cannot overwrite the newly selected note.
+    if (cfg.defaultPath !== root.defaultPath) {
+      // Bind the editable buffer to the loaded destination: hold the switch
+      // while a draft is unsaved, and keep edits disabled until the
+      // destination loads, so no edit is lost or autosaved over it.
       root.pendingDefaultPath = cfg.defaultPath
-      root.skipNextLoad = true
-    } else {
-      root.defaultPath = cfg.defaultPath
+      if (!root.dirty) root.applyPendingPath()
     }
     root.autosaveMs = cfg.autosaveMs
     root.rememberPosition = cfg.rememberPosition
     root.ready = true
     // A dirty draft means the last write failed; keep the edits instead of
     // reloading the file and losing them.
-    if (!root.dirty) noteFile.reload()
+    if (!root.dirty && !root.switchingPath) noteFile.reload()
   }
 
   // The held path change lands once the draft is saved or discarded. Deferred
@@ -143,6 +144,10 @@ Item {
   }
 
   function flush() {
+    if (root.oversizedDraft) {
+      root.saveError = true
+      return
+    }
     if (!root.dirty || root.oversizedNote) return
     root.pendingText = Store.clampText(root.draft)
     noteFile.setText(root.pendingText)
@@ -165,7 +170,7 @@ Item {
     if (!raw) { root.saveAsOpen = false; return }
     var target = Store.expandPath(root.home, raw)
     root.saveAsOpen = false
-    root.pendingExportText = root.oversizedNote ? root.draft : Store.clampText(root.draft)
+    root.pendingExportText = (root.oversizedNote || root.oversizedDraft) ? root.draft : Store.clampText(root.draft)
     if (target !== root.notePath) {
       // Repath first: the view's equal-content check would otherwise no-op a
       // write of unchanged text to the new path. preload: false keeps the
