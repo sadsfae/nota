@@ -57,6 +57,16 @@ Item {
   // True while a held path switch is moving the write target to the new note;
   // edits stay disabled until the destination loads.
   property bool switchingPath: false
+  // A write is in flight on noteFile; a second setText while one is in flight
+  // cancels it and emits saved() for the superseded write, corrupting the
+  // baseline.
+  property bool writeInFlight: false
+  // True while noteFile.setText is on the stack: a saved() arriving then
+  // belongs to a canceled, superseded write.
+  property bool inSetText: false
+  // Text of the last failed write; FileView no-ops on rewriting it, so
+  // flush must not start (or get stuck on) a retry until the text changes.
+  property string lastFailedText: ""
   // True when the loaded note exceeds the write cap and is shown read-only.
   property bool oversizedNote: false
   // True when the destination exists but could not be read: it stays read-only
@@ -64,6 +74,8 @@ Item {
   property bool readFailed: false
   // Save-as target whose export must succeed before it becomes the default.
   property string pendingMakeDefault: ""
+  // Exported text that must be confirmed on disk before it becomes the default.
+  property string pendingDefaultText: ""
 
   property string defaultPath: ""
   property int autosaveMs: 400
@@ -158,8 +170,14 @@ Item {
       return
     }
     if (!root.dirty || root.oversizedNote) return
-    root.pendingText = Store.clampText(root.draft)
-    noteFile.setText(root.pendingText)
+    if (root.writeInFlight) return
+    var text = Store.clampText(root.draft)
+    if (text === root.lastFailedText) return
+    root.writeInFlight = true
+    root.pendingText = text
+    root.inSetText = true
+    noteFile.setText(text)
+    root.inSetText = false
   }
 
   function flushNow() {
@@ -178,6 +196,12 @@ Item {
     var raw = String(path || "").trim()
     if (!raw) { root.saveAsOpen = false; return }
     var target = Store.expandPath(root.home, raw)
+    if (root.readFailed && target === root.notePath) {
+      // The buffer is not the destination's content; never write it there.
+      root.saveError = true
+      root.saveAsOpen = false
+      return
+    }
     root.saveAsOpen = false
     root.pendingExportText = (root.oversizedNote || root.oversizedDraft) ? root.draft : Store.clampText(root.draft)
     if (target !== root.notePath) {
@@ -189,7 +213,15 @@ Item {
       exportFile.setText(root.pendingExportText)
     } else {
       root.pendingText = root.pendingExportText
-      noteFile.setText(root.pendingText)
+      // Setting equal text makes FileView no-op (no saved/failed signal), which
+      // would leave writeInFlight stuck; only touch the view when a write is
+      // needed or already in flight.
+      if (root.pendingText !== root.lastSavedText || root.writeInFlight) {
+        root.writeInFlight = true
+        root.inSetText = true
+        noteFile.setText(root.pendingText)
+        root.inSetText = false
+      }
     }
     if (makeDefault && target !== root.defaultPath) {
       // Keep the previous default until the export is confirmed: the write
@@ -248,20 +280,33 @@ Item {
         editor.text = ""
       } else {
         // The file exists but could not be read: keep it read-only and refuse
-        // writes, so autosave cannot overwrite a note it failed to load.
+        // writes, so autosave cannot overwrite a note it failed to load. The
+        // previous file's buffer must not stay under this path's name.
         root.readFailed = true
         root.saveError = true
+        root.draft = ""
+        root.lastSavedText = ""
+        editor.text = ""
       }
       root.switchingPath = false
       root.restoring = false
     }
     onSaved: {
+      // A saved() arriving while setText is on the stack belongs to a
+      // canceled, superseded write; the new write owns the state.
+      if (root.inSetText) return
+      root.writeInFlight = false
       // The completed write is by definition pendingText; dirty recompares
       // the live draft, so a revert during the write stays dirty and resaves.
       root.lastSavedText = root.pendingText
       root.saveError = false
+      if (root.dirty) saveTimer.restart()
     }
-    onSaveFailed: function(error) { root.saveError = true }
+    onSaveFailed: function(error) {
+      root.writeInFlight = false
+      root.lastFailedText = root.pendingText
+      root.saveError = true
+    }
   }
 
   FileView {
@@ -271,23 +316,46 @@ Item {
     printErrors: false
     onSaved: {
       if (root.pendingMakeDefault && exportFile.path === root.pendingMakeDefault) {
-        // Export confirmed: adopt it as the default. The repath load of the
-        // destination reads the content that was just written, so it becomes
-        // the saved baseline without a skip.
-        root.defaultPath = root.pendingMakeDefault
-        root.pendingMakeDefault = ""
-        root.saveConfig()
-        root.saveError = false
-      } else if (exportFile.path === root.notePath) {
-        // A copy-only save leaves dirty alone: the default file has not
-        // received these edits. Only when the export target is already the
-        // note path does the write update the on-disk baseline.
-        root.lastSavedText = root.pendingExportText
+        // saved() is not proof the atomic replacement committed; re-read the
+        // destination and verify its content before adopting the default.
+        root.pendingDefaultText = root.pendingExportText
+        verifyFile.path = exportFile.path
         root.saveError = false
       }
     }
     onSaveFailed: function(error) {
       root.pendingMakeDefault = ""
+      root.pendingDefaultText = ""
+      root.saveError = true
+    }
+  }
+
+  FileView {
+    id: verifyFile
+    atomicWrites: true
+    printErrors: false
+    preload: false
+    onLoaded: {
+      if (root.pendingMakeDefault && text() === root.pendingDefaultText) {
+        // Export confirmed on disk: adopt it as the default. The repath load
+        // is skipped so edits made while the export ran are preserved; the
+        // verified export text becomes the saved baseline.
+        root.skipNextLoad = true
+        root.lastSavedText = Store.clampText(root.pendingDefaultText)
+        root.defaultPath = root.pendingMakeDefault
+        root.pendingMakeDefault = ""
+        root.pendingDefaultText = ""
+        root.saveConfig()
+        root.saveError = false
+      } else {
+        root.pendingMakeDefault = ""
+        root.pendingDefaultText = ""
+        root.saveError = true
+      }
+    }
+    onLoadFailed: function(error) {
+      root.pendingMakeDefault = ""
+      root.pendingDefaultText = ""
       root.saveError = true
     }
   }
