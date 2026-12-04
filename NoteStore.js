@@ -78,6 +78,12 @@ function clampText(text) {
   return s.slice(0, end);
 }
 
+// Whether an existing note is already past the write cap. Such a note is shown
+// read-only: writing the clamped prefix would discard everything beyond it.
+function oversized(text) {
+  return utf8Length(String(text || "")) > MAX_BYTES;
+}
+
 // Clamp a top-left position so a card of cardW x cardH stays entirely on a
 // viewport of viewportW x viewportH, leaving `margin` (default Style.gapsOut)
 // on each side.
@@ -119,6 +125,7 @@ if (typeof module !== "undefined") {
     normalizeAutosaveMs: normalizeAutosaveMs,
     normalizeConfig: normalizeConfig,
     clampText: clampText,
+    oversized: oversized,
     clampPosition: clampPosition,
     noteName: noteName,
     noteDirectory: noteDirectory

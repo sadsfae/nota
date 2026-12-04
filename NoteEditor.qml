@@ -51,6 +51,11 @@ Item {
   // Hold a config-side defaultPath change while a draft is unsaved: the draft
   // stays bound to its original file until it is saved or discarded.
   property string pendingDefaultPath: ""
+  // True while a held path switch is moving the write target to the new note;
+  // edits stay disabled until the destination loads.
+  property bool switchingPath: false
+  // True when the loaded note exceeds the write cap and is shown read-only.
+  property bool oversizedNote: false
 
   property string defaultPath: ""
   property int autosaveMs: 400
@@ -110,14 +115,20 @@ Item {
     if (!root.dirty) noteFile.reload()
   }
 
-  // The held path change lands once the draft is saved or discarded; the
-  // repath then loads the newly selected note.
+  // The held path change lands once the draft is saved or discarded. Deferred
+  // (callLater) so the switch runs after the save callback completes and the
+  // destination load cannot be discarded mid-write.
   onDirtyChanged: {
-    if (!root.dirty && root.pendingDefaultPath) {
-      root.skipNextLoad = false
-      root.defaultPath = root.pendingDefaultPath
-      root.pendingDefaultPath = ""
-    }
+    if (!root.dirty && root.pendingDefaultPath) Qt.callLater(root.applyPendingPath)
+  }
+
+  function applyPendingPath() {
+    if (!root.pendingDefaultPath) return
+    root.switchingPath = true
+    editor.readOnly = true
+    root.skipNextLoad = false
+    root.defaultPath = root.pendingDefaultPath
+    root.pendingDefaultPath = ""
   }
 
   function saveConfig() {
@@ -133,7 +144,7 @@ Item {
   }
 
   function flush() {
-    if (!root.dirty) return
+    if (!root.dirty || root.oversizedNote) return
     root.pendingText = Store.clampText(root.draft)
     noteFile.setText(root.pendingText)
   }
@@ -155,7 +166,7 @@ Item {
     if (!raw) { root.saveAsOpen = false; return }
     var target = Store.expandPath(root.home, raw)
     root.saveAsOpen = false
-    root.pendingExportText = Store.clampText(root.draft)
+    root.pendingExportText = root.oversizedNote ? root.draft : Store.clampText(root.draft)
     if (target !== root.notePath) {
       // Repath first: the view's equal-content check would otherwise no-op a
       // write of unchanged text to the new path. preload: false keeps the
@@ -196,18 +207,35 @@ Item {
     onLoaded: {
       if (root.skipNextLoad) { root.skipNextLoad = false; return }
       root.restoring = true
-      root.draft = Store.clampText(text())
-      root.lastSavedText = root.draft
-      editor.text = root.draft
+      var loaded = text()
+      if (Store.oversized(loaded)) {
+        // Show the whole existing note read-only: any write from here would
+        // drop everything beyond the cap.
+        root.oversizedNote = true
+        root.draft = loaded
+        root.lastSavedText = Store.clampText(loaded)
+        editor.text = loaded
+        editor.readOnly = true
+      } else {
+        root.oversizedNote = false
+        root.draft = Store.clampText(loaded)
+        root.lastSavedText = root.draft
+        editor.text = root.draft
+        editor.readOnly = root.switchingPath
+      }
+      root.switchingPath = false
       root.restoring = false
       root.saveError = false
     }
     onLoadFailed: {
       if (root.skipNextLoad) { root.skipNextLoad = false; return }
       root.restoring = true
+      root.oversizedNote = false
       root.draft = ""
       root.lastSavedText = ""
       editor.text = ""
+      editor.readOnly = root.switchingPath
+      root.switchingPath = false
       root.restoring = false
       root.saveError = false
     }

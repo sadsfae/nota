@@ -74,6 +74,15 @@ test("clampPosition passes through an in-bounds position", function () {
 test("noteName returns the basename", function () {
   assert.strictEqual(Store.noteName("/a/b/Inbox.md"), "Inbox.md");
 });
+test("oversized is false at the cap and true beyond it", function () {
+  assert.strictEqual(Store.oversized("a".repeat(Store.MAX_BYTES)), false);
+  assert.strictEqual(Store.oversized("a".repeat(Store.MAX_BYTES + 1)), true);
+});
+
+test("oversized counts UTF-8 bytes", function () {
+  assert.strictEqual(Store.oversized("\u00e9".repeat(Store.MAX_BYTES / 2 + 1)), true);
+});
+
 test("needsWrite is false for equal text and true for a change", function () {
   assert.strictEqual(Store.needsWrite("hello", "hello"), false);
   assert.strictEqual(Store.needsWrite("hello", "hell"), true);
