@@ -172,7 +172,9 @@ Item {
     if (!root.dirty || root.oversizedNote) return
     if (root.writeInFlight) return
     var text = Store.clampText(root.draft)
-    if (text === root.lastFailedText) return
+    // Only skip a retry of exactly the text a write just failed with; without
+    // the saveError gate an empty edit would match the initial "" value.
+    if (root.saveError && text === root.lastFailedText) return
     root.writeInFlight = true
     root.pendingText = text
     root.inSetText = true
@@ -319,6 +321,7 @@ Item {
         // saved() is not proof the atomic replacement committed; re-read the
         // destination and verify its content before adopting the default.
         root.pendingDefaultText = root.pendingExportText
+        verifyFile.path = ""
         verifyFile.path = exportFile.path
         root.saveError = false
       }
@@ -334,7 +337,8 @@ Item {
     id: verifyFile
     atomicWrites: true
     printErrors: false
-    preload: false
+    // preload must stay true: updatePath only starts a load when preload is
+    // set, and the verification read is what confirms the export on disk.
     onLoaded: {
       if (root.pendingMakeDefault && text() === root.pendingDefaultText) {
         // Export confirmed on disk: adopt it as the default. The repath load
