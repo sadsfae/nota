@@ -125,7 +125,6 @@ Item {
   function applyPendingPath() {
     if (!root.pendingDefaultPath) return
     root.switchingPath = true
-    editor.readOnly = true
     root.skipNextLoad = false
     root.defaultPath = root.pendingDefaultPath
     root.pendingDefaultPath = ""
@@ -215,13 +214,11 @@ Item {
         root.draft = loaded
         root.lastSavedText = Store.clampText(loaded)
         editor.text = loaded
-        editor.readOnly = true
       } else {
         root.oversizedNote = false
         root.draft = Store.clampText(loaded)
         root.lastSavedText = root.draft
         editor.text = root.draft
-        editor.readOnly = root.switchingPath
       }
       root.switchingPath = false
       root.restoring = false
@@ -234,7 +231,6 @@ Item {
       root.draft = ""
       root.lastSavedText = ""
       editor.text = ""
-      editor.readOnly = root.switchingPath
       root.switchingPath = false
       root.restoring = false
       root.saveError = false
@@ -354,6 +350,7 @@ Item {
 
           TextArea {
             id: editor
+            readOnly: root.switchingPath || root.oversizedNote
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             color: root.textColor
