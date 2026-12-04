@@ -59,6 +59,11 @@ Item {
   property bool switchingPath: false
   // True when the loaded note exceeds the write cap and is shown read-only.
   property bool oversizedNote: false
+  // True when the destination exists but could not be read: it stays read-only
+  // and unwritable so autosave cannot overwrite an unreadable note.
+  property bool readFailed: false
+  // Save-as target whose export must succeed before it becomes the default.
+  property string pendingMakeDefault: ""
 
   property string defaultPath: ""
   property int autosaveMs: 400
@@ -148,6 +153,10 @@ Item {
       root.saveError = true
       return
     }
+    if (root.readFailed) {
+      root.saveError = true
+      return
+    }
     if (!root.dirty || root.oversizedNote) return
     root.pendingText = Store.clampText(root.draft)
     noteFile.setText(root.pendingText)
@@ -183,13 +192,10 @@ Item {
       noteFile.setText(root.pendingText)
     }
     if (makeDefault && target !== root.defaultPath) {
-      // The repath starts an async read of the destination that can beat the
-      // write above; skip that load so it cannot clobber the editor with the
-      // destination's old (or missing) content.
+      // Keep the previous default until the export is confirmed: the write
+      // below is asynchronous, so a failed export must not retarget the note.
       root.pendingDefaultPath = ""
-      root.skipNextLoad = true
-      root.defaultPath = target
-      root.saveConfig()
+      root.pendingMakeDefault = target
     }
   }
 
@@ -212,6 +218,7 @@ Item {
       if (root.skipNextLoad) { root.skipNextLoad = false; return }
       root.restoring = true
       var loaded = text()
+      root.readFailed = false
       if (Store.oversized(loaded)) {
         // Show the whole existing note read-only: any write from here would
         // drop everything beyond the cap.
@@ -229,16 +236,24 @@ Item {
       root.restoring = false
       root.saveError = false
     }
-    onLoadFailed: {
+    onLoadFailed: function(error) {
       if (root.skipNextLoad) { root.skipNextLoad = false; return }
       root.restoring = true
       root.oversizedNote = false
-      root.draft = ""
-      root.lastSavedText = ""
-      editor.text = ""
+      if (error === FileViewError.FileNotFound) {
+        // A missing note is a new note: the buffer starts empty and editable.
+        root.readFailed = false
+        root.draft = ""
+        root.lastSavedText = ""
+        editor.text = ""
+      } else {
+        // The file exists but could not be read: keep it read-only and refuse
+        // writes, so autosave cannot overwrite a note it failed to load.
+        root.readFailed = true
+        root.saveError = true
+      }
       root.switchingPath = false
       root.restoring = false
-      root.saveError = false
     }
     onSaved: {
       // The completed write is by definition pendingText; dirty recompares
@@ -255,15 +270,26 @@ Item {
     preload: false
     printErrors: false
     onSaved: {
-      // A copy-only save leaves dirty alone: the default file has not
-      // received these edits. Only the make-default flow, where the export
-      // target has become the note path, updates the on-disk baseline.
-      if (exportFile.path === root.notePath) {
+      if (root.pendingMakeDefault && exportFile.path === root.pendingMakeDefault) {
+        // Export confirmed: adopt it as the default. The repath load of the
+        // destination reads the content that was just written, so it becomes
+        // the saved baseline without a skip.
+        root.defaultPath = root.pendingMakeDefault
+        root.pendingMakeDefault = ""
+        root.saveConfig()
+        root.saveError = false
+      } else if (exportFile.path === root.notePath) {
+        // A copy-only save leaves dirty alone: the default file has not
+        // received these edits. Only when the export target is already the
+        // note path does the write update the on-disk baseline.
         root.lastSavedText = root.pendingExportText
         root.saveError = false
       }
     }
-    onSaveFailed: function(error) { root.saveError = true }
+    onSaveFailed: function(error) {
+      root.pendingMakeDefault = ""
+      root.saveError = true
+    }
   }
 
   Timer {
@@ -355,7 +381,7 @@ Item {
 
           TextArea {
             id: editor
-            readOnly: root.switchingPath || root.oversizedNote
+            readOnly: root.switchingPath || root.oversizedNote || root.readFailed
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             color: root.textColor
