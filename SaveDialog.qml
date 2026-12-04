@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
-import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Minimal save-as surface. A path field (prefilled with the current note file)
@@ -41,9 +41,9 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    color: Color.menu.background
+    color: Commons.Color.menu.background
     radius: Math.max(0, Style.cornerRadius)
-    border.color: Color.menu.border
+    border.color: Commons.Color.menu.border
     border.width: 1
   }
 
@@ -55,7 +55,7 @@ Item {
     Text {
       textFormat: Text.PlainText
       text: qsTr("Save this note to:")
-      color: Color.menu.text
+      color: Commons.Color.menu.text
       font.family: Style.font.family
       font.pixelSize: Style.font.body
     }
@@ -69,8 +69,8 @@ Item {
         Layout.fillWidth: true
         text: dialog.path
         focus: true
-        color: Color.menu.text
-        selectionColor: Color.accent
+        color: Commons.Color.menu.text
+        selectionColor: Commons.Color.accent
         placeholderText: "~/Documents/Notes/Inbox.md"
         font.family: Style.font.family
         font.pixelSize: Style.font.body

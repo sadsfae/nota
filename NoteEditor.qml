@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
-import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "NoteStore.js" as Store
 
@@ -22,10 +22,10 @@ Item {
   readonly property string home: Quickshell.env("HOME")
   readonly property string configPath: home + "/.config/omarchy/nota.json"
 
-  readonly property color textColor: Color.popups.text
-  readonly property color surfaceColor: Color.popups.background
-  readonly property color borderColor: Color.popups.border
-  readonly property color accentColor: Color.accent
+  readonly property color textColor: Commons.Color.popups.text
+  readonly property color surfaceColor: Commons.Color.popups.background
+  readonly property color borderColor: Commons.Color.popups.border
+  readonly property color accentColor: Commons.Color.accent
 
   property bool opened: false
   property bool restoring: false
@@ -422,7 +422,7 @@ Item {
             textFormat: Text.PlainText
             visible: root.saveError
             text: qsTr("Save failed")
-            color: Color.urgent
+            color: Commons.Color.urgent
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             Layout.alignment: Qt.AlignVCenter
