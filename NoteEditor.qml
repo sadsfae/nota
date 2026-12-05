@@ -160,6 +160,20 @@ Item {
     saveTimer.restart()
   }
 
+  // Paste at most what keeps the draft under the write cap, so a huge clipboard
+  // cannot balloon the editor document. The single clipboard transfer still
+  // happens once: Wayland offers no size metadata to check first.
+  function pasteCapped() {
+    if (editor.readOnly) return
+    var text = Quickshell.clipboardText || ""
+    if (text === "") return
+    var paste = Store.clampBytes(text, Store.MAX_BYTES - Store.utf8Length(root.draft))
+    if (paste === "") return
+    if (editor.selectionStart !== editor.selectionEnd)
+      editor.remove(editor.selectionStart, editor.selectionEnd)
+    editor.insert(editor.cursorPosition, paste)
+  }
+
   function flush() {
     if (root.oversizedDraft) {
       root.saveError = true
@@ -254,12 +268,14 @@ Item {
       var loaded = text()
       root.readFailed = false
       if (Store.oversized(loaded)) {
-        // Show the whole existing note read-only: any write from here would
-        // drop everything beyond the cap.
+        // Show the note read-only with the editor bounded to the write cap, so
+        // a huge file cannot build an unbounded document: any write from here
+        // would drop everything beyond the cap. root.draft keeps the full text
+        // so a save-as can still rescue the whole note.
         root.oversizedNote = true
         root.draft = loaded
         root.lastSavedText = Store.clampText(loaded)
-        editor.text = loaded
+        editor.text = Store.clampText(loaded)
       } else {
         root.oversizedNote = false
         root.draft = Store.clampText(loaded)
@@ -428,6 +444,16 @@ Item {
             Layout.alignment: Qt.AlignVCenter
           }
 
+          Text {
+            textFormat: Text.PlainText
+            visible: root.oversizedNote
+            text: qsTr("Too large")
+            color: Commons.Color.urgent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            Layout.alignment: Qt.AlignVCenter
+          }
+
           Button {
             text: qsTr("Save as...")
             onClicked: root.startSaveAs()
@@ -471,12 +497,13 @@ Item {
               if (event.key === Qt.Key_Escape) {
                 root.dismiss()
                 event.accepted = true
-              } else if (event.key === Qt.Key_V
-                         && (event.modifiers & Qt.ControlModifier)
-                         && (event.modifiers & Qt.ShiftModifier)) {
-                // Paste as plain text. The TextArea is plain, so this mirrors
-                // Ctrl+V; kept explicit because Qt does not bind Ctrl+Shift+V.
-                editor.paste()
+              } else if ((event.modifiers & Qt.ControlModifier)
+                         && (event.key === Qt.Key_V)) {
+                // Both Ctrl+V and Ctrl+Shift+V go through the capped paste; the
+                // TextArea is plain, so the clipboard text is all it would
+                // insert anyway. Keep Ctrl+Shift+V explicit because Qt does not
+                // bind it.
+                root.pasteCapped()
                 event.accepted = true
               }
             }

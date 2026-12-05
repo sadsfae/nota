@@ -61,6 +61,19 @@ test("clampText does not split a surrogate pair", function () {
   var out = Store.clampText("a".repeat(Store.MAX_BYTES - 1) + "\ud83d\ude00");
   assert.strictEqual(out, "a".repeat(Store.MAX_BYTES - 1));
 });
+test("clampBytes caps at the byte budget", function () {
+  assert.strictEqual(Store.clampBytes("x".repeat(100), 50), "x".repeat(50));
+  assert.strictEqual(Store.clampBytes("hello", 99), "hello");
+});
+test("clampBytes returns empty for a zero budget", function () {
+  assert.strictEqual(Store.clampBytes("hello", 0), "");
+});
+test("clampBytes counts UTF-8 bytes", function () {
+  assert.strictEqual(Store.clampBytes("\u00e9".repeat(10), 11), "\u00e9".repeat(5));
+});
+test("clampBytes does not split a surrogate pair", function () {
+  assert.strictEqual(Store.clampBytes("ab\ud83d\ude00", 2), "ab");
+});
 test("clampPosition keeps the card on screen", function () {
   var p = Store.clampPosition(-100, 9999, 1920, 1080, 460, 320, 12);
   assert.strictEqual(p.x, 12);

@@ -114,9 +114,12 @@ updates this key for you when you tick `Use as default`.
 - A `defaultPath` that is a symlink is replaced by a regular file on the first
   write, because writes are atomic (temp file plus rename). Point it at the
   real file if it is linked from a synced folder.
-- The card never truncates or reorders existing content. If the destination
-  already has text and you ask Nota to write there, the card loads it and your
-  edit replaces the whole buffer, as a single-file scratch note should.
+- The stored file is never truncated or reordered. A note past the 256 KiB cap
+  opens read-only and shows only the first 256 KiB in the card; `Save as...`
+  can still write the whole note to another file.
+- If the destination already has text and you ask Nota to write there, the card
+  loads it and your edit replaces the whole buffer, as a single-file scratch
+  note should.
 
 ## Development
 

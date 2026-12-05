@@ -54,12 +54,13 @@ function needsWrite(text, savedText) {
   return clampText(text) !== savedText;
 }
 
-// Truncate to the largest prefix within MAX_BYTES of UTF-8, without splitting a
-// surrogate pair. MAX_BYTES is a byte cap, so CJK and emoji count more than
+// Truncate to the largest prefix within maxBytes of UTF-8, without splitting a
+// surrogate pair. maxBytes is a byte cap, so CJK and emoji count more than
 // once.
-function clampText(text) {
+function clampBytes(text, maxBytes) {
   var s = String(text || "");
-  if (utf8Length(s) <= MAX_BYTES) return s;
+  var limit = Math.max(0, Math.floor(Number(maxBytes) || 0));
+  if (utf8Length(s) <= limit) return s;
   var bytes = 0;
   var end = 0;
   var i = 0;
@@ -70,12 +71,19 @@ function clampText(text) {
     else if (c < 0x800) n = 2;
     else if (c < 0xD800 || c >= 0xE000) n = 3;
     else n = 4;
-    if (bytes + n > MAX_BYTES) break;
+    if (bytes + n > limit) break;
     bytes += n;
     if (n === 4) { end = i + 2; i += 2; }
     else { end = i + 1; i += 1; }
   }
   return s.slice(0, end);
+}
+
+// Truncate to the largest prefix within MAX_BYTES of UTF-8, without splitting a
+// surrogate pair. MAX_BYTES is a byte cap, so CJK and emoji count more than
+// once.
+function clampText(text) {
+  return clampBytes(text, MAX_BYTES);
 }
 
 // Whether an existing note is already past the write cap. Such a note is shown
@@ -124,6 +132,7 @@ if (typeof module !== "undefined") {
     needsWrite: needsWrite,
     normalizeAutosaveMs: normalizeAutosaveMs,
     normalizeConfig: normalizeConfig,
+    clampBytes: clampBytes,
     clampText: clampText,
     oversized: oversized,
     clampPosition: clampPosition,
