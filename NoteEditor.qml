@@ -76,6 +76,10 @@ Item {
   property string pendingMakeDefault: ""
   // Exported text that must be confirmed on disk before it becomes the default.
   property string pendingDefaultText: ""
+  // One export at a time: pendingMakeDefault and pendingExportText are single
+  // slots, so an overlapping Save As would bind the readback to the wrong
+  // request or adopt a destination whose save was never verified.
+  property bool exportBusy: false
 
   property string defaultPath: ""
   property int autosaveMs: 400
@@ -165,9 +169,11 @@ Item {
   // happens once: Wayland offers no size metadata to check first.
   function pasteCapped() {
     if (editor.readOnly) return
+    var budget = Store.MAX_BYTES - Store.utf8Length(root.draft)
+    if (budget <= 0) return
     var text = Quickshell.clipboardText || ""
     if (text === "") return
-    var paste = Store.clampBytes(text, Store.MAX_BYTES - Store.utf8Length(root.draft))
+    var paste = Store.clampBytes(text, budget)
     if (paste === "") return
     if (editor.selectionStart !== editor.selectionEnd)
       editor.remove(editor.selectionStart, editor.selectionEnd)
@@ -209,6 +215,7 @@ Item {
 
   // Route the write to the typed target whether or not it becomes the default.
   function commitSaveAs(path, makeDefault) {
+    if (root.exportBusy) return
     var raw = String(path || "").trim()
     if (!raw) { root.saveAsOpen = false; return }
     var target = Store.expandPath(root.home, raw)
@@ -224,6 +231,7 @@ Item {
       // Repath first: the view's equal-content check would otherwise no-op a
       // write of unchanged text to the new path. preload: false keeps the
       // repath from starting a read that the write immediately cancels.
+      root.exportBusy = true
       exportFile.path = ""
       exportFile.path = target
       exportFile.setText(root.pendingExportText)
@@ -268,14 +276,14 @@ Item {
       var loaded = text()
       root.readFailed = false
       if (Store.oversized(loaded)) {
-        // Show the note read-only with the editor bounded to the write cap, so
-        // a huge file cannot build an unbounded document: any write from here
-        // would drop everything beyond the cap. root.draft keeps the full text
-        // so a save-as can still rescue the whole note.
+        // Show the note read-only with only the clamped prefix kept in the
+        // buffer, so an oversized file cannot pin its whole content in the
+        // shell. Save as is disabled for it: move or trim the note with a
+        // regular editor.
         root.oversizedNote = true
-        root.draft = loaded
-        root.lastSavedText = Store.clampText(loaded)
-        editor.text = Store.clampText(loaded)
+        root.draft = Store.clampText(loaded)
+        root.lastSavedText = root.draft
+        editor.text = root.draft
       } else {
         root.oversizedNote = false
         root.draft = Store.clampText(loaded)
@@ -340,11 +348,15 @@ Item {
         verifyFile.path = ""
         verifyFile.path = exportFile.path
         root.saveError = false
+      } else {
+        // No default adoption follows this save; the export is finished.
+        root.exportBusy = false
       }
     }
     onSaveFailed: function(error) {
       root.pendingMakeDefault = ""
       root.pendingDefaultText = ""
+      root.exportBusy = false
       root.saveError = true
     }
   }
@@ -365,17 +377,20 @@ Item {
         root.defaultPath = root.pendingMakeDefault
         root.pendingMakeDefault = ""
         root.pendingDefaultText = ""
+        root.exportBusy = false
         root.saveConfig()
         root.saveError = false
       } else {
         root.pendingMakeDefault = ""
         root.pendingDefaultText = ""
+        root.exportBusy = false
         root.saveError = true
       }
     }
     onLoadFailed: function(error) {
       root.pendingMakeDefault = ""
       root.pendingDefaultText = ""
+      root.exportBusy = false
       root.saveError = true
     }
   }
@@ -456,6 +471,7 @@ Item {
 
           Button {
             text: qsTr("Save as...")
+            enabled: !root.oversizedNote
             onClicked: root.startSaveAs()
             Layout.alignment: Qt.AlignVCenter
           }
