@@ -7,6 +7,31 @@ Commit messages use Conventional Commits (`feat:`, `fix:`, `chore:`, `doc:`).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+- Notes over the 256 KiB cap open read-only with only the clamped prefix held
+  in the shell buffer, and paste is capped to the remaining write budget. Save
+  as is disabled for oversized notes.
+- A config `defaultPath` change while a draft is unsaved keeps the draft bound
+  to its note: the path switch waits until the draft is saved or discarded, so
+  autosave or closing cannot overwrite the newly selected file.
+- A failed read of an existing note keeps the destination read-only and shows
+  the save error; only a missing file starts a new note.
+- Save as verifies the exported file on disk before making it the default,
+  refuses to write over a note whose load failed, and serializes exports so
+  overlapping saves cannot adopt an unverified destination.
+- Autosave writes are serialized so a superseded write cannot advance the
+  saved baseline to text that never reached disk, and a failed write is retried
+  once the text changes.
+- Clearing a saved note saves the empty text again instead of skipping the
+  write.
+- `Color` palette lookups are qualified against Qt 6.12 `QtQuick.Color`
+  shadowing.
+
+### Changed
+- Release workflow actions are pinned to immutable commit SHAs.
+
 ## [0.5.0] - 2026-11-27
 
 ### Added
