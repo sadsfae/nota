@@ -7,6 +7,12 @@ Commit messages use Conventional Commits (`feat:`, `fix:`, `chore:`, `doc:`).
 
 ## [Unreleased]
 
+### Fixed
+- The note file is watched, and the on-disk content is checked before every
+  write. An external edit loads into the card when the draft is unchanged; when
+  both sides changed, autosave stops and the card offers Reload or Overwrite
+  instead of overwriting the file.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

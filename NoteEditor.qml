@@ -72,6 +72,16 @@ Item {
   // True when the destination exists but could not be read: it stays read-only
   // and unwritable so autosave cannot overwrite an unreadable note.
   property bool readFailed: false
+  // Set when the file changed on disk while the draft also changed: autosave
+  // stops until the user reloads or overwrites.
+  property bool conflict: false
+  property string conflictDiskText: ""
+  // On-disk check before a write or after a watcher event; one read at a time.
+  property bool diskCheckBusy: false
+  property string diskCheckMode: ""
+  property bool watchPending: false
+  // True while a noteFile read (load, path switch, or disk check) is in flight.
+  property bool noteLoading: false
   // Save-as target whose export must succeed before it becomes the default.
   property string pendingMakeDefault: ""
   // Exported text that must be confirmed on disk before it becomes the default.
@@ -134,7 +144,30 @@ Item {
     root.ready = true
     // A dirty draft means the last write failed; keep the edits instead of
     // reloading the file and losing them.
-    if (!root.dirty && !root.switchingPath) noteFile.reload()
+    if (!root.dirty && !root.switchingPath && !root.diskCheckBusy) {
+      if (root.writeInFlight) {
+        // reload() would no-op on the live writer; check after it finishes.
+        root.watchPending = true
+      } else {
+        root.resetDiskCheck()
+        root.noteLoading = true
+        noteFile.reload()
+      }
+    }
+  }
+
+  function resetDiskCheck() {
+    root.diskCheckBusy = false
+    root.diskCheckMode = ""
+    root.watchPending = false
+    root.noteLoading = false
+  }
+
+  // Run a watcher check once the current noteFile read has finished.
+  function scheduleWatchCheck() {
+    if (!root.watchPending) return
+    root.watchPending = false
+    Qt.callLater(function() { root.requestDiskCheck("watch") })
   }
 
   // The held path change lands once the draft is saved or discarded. Deferred
@@ -148,6 +181,8 @@ Item {
     if (!root.pendingDefaultPath) return
     root.switchingPath = true
     root.skipNextLoad = false
+    root.resetDiskCheck()
+    root.noteLoading = true
     root.defaultPath = root.pendingDefaultPath
     root.pendingDefaultPath = ""
   }
@@ -189,17 +224,132 @@ Item {
       root.saveError = true
       return
     }
+    if (root.conflict) return
     if (!root.dirty || root.oversizedNote) return
-    if (root.writeInFlight) return
+    if (root.writeInFlight || root.diskCheckBusy) return
     var text = Store.clampText(root.draft)
     // Only skip a retry of exactly the text a write just failed with; without
     // the saveError gate an empty edit would match the initial "" value.
+    if (root.saveError && text === root.lastFailedText) return
+    root.requestDiskCheck("write")
+  }
+
+  function writePending() {
+    if (root.conflict || root.writeInFlight || root.readFailed) return
+    if (root.oversizedDraft || root.oversizedNote || !root.dirty) return
+    var text = Store.clampText(root.draft)
     if (root.saveError && text === root.lastFailedText) return
     root.writeInFlight = true
     root.pendingText = text
     root.inSetText = true
     noteFile.setText(text)
     root.inSetText = false
+  }
+
+  // Read the note on disk before writing, and after a watcher event, so an
+  // edit made in another editor is never overwritten by autosave. The read
+  // goes through noteFile so its cached content stays in step with the disk
+  // (FileView.setText no-ops without saved() when the text matches the cache).
+  function requestDiskCheck(mode) {
+    if (root.switchingPath || root.skipNextLoad) {
+      root.watchPending = false
+      return
+    }
+    if (root.noteLoading) {
+      root.watchPending = true
+      return
+    }
+    if (root.diskCheckBusy) {
+      if (mode === "watch") root.watchPending = true
+      return
+    }
+    root.diskCheckBusy = true
+    root.diskCheckMode = mode
+    root.noteLoading = true
+    noteFile.reload()
+  }
+
+  function finishDiskCheck(disk, mode, path) {
+    // Ignore a check that a path switch or newer check superseded.
+    if (path !== root.notePath || root.diskCheckMode !== mode) return
+    root.diskCheckBusy = false
+    root.diskCheckMode = ""
+    // A watcher event landed during the read: read again before deciding.
+    if (root.watchPending) {
+      root.watchPending = false
+      root.requestDiskCheck(mode)
+      return
+    }
+    if (disk === null) {
+      if (mode === "write") root.saveError = true
+      return
+    }
+    var state = Store.diskState(root.draft, root.lastSavedText, disk)
+    if (state === "adopt") {
+      root.applyLoaded(disk)
+      return
+    }
+    if (state === "conflict") {
+      root.conflict = true
+      root.conflictDiskText = disk
+      root.saveError = false
+      return
+    }
+    root.conflict = false
+    root.conflictDiskText = ""
+    if ((state === "in-sync" || state === "unchanged")
+        && (root.oversizedNote || root.readFailed)) {
+      // The file was trimmed or became readable; the read-only draft matches
+      // it, so refresh the flags and re-enable editing.
+      root.applyLoaded(disk)
+      return
+    }
+    if (state === "in-sync") {
+      root.lastSavedText = disk
+      root.saveError = false
+      return
+    }
+    // unchanged: the disk still matches the saved baseline
+    if (mode === "write") root.writePending()
+    else if (root.dirty) root.flush()
+  }
+
+  function onNoteFileChanged() {
+    if (root.switchingPath || root.skipNextLoad) return
+    if (root.writeInFlight || root.inSetText || root.noteLoading) {
+      root.watchPending = true
+      return
+    }
+    root.requestDiskCheck("watch")
+  }
+
+  // Apply text loaded from disk: the draft and the saved baseline become the
+  // file content, keeping oversized notes read-only.
+  function applyLoaded(loaded) {
+    root.restoring = true
+    root.readFailed = false
+    root.oversizedNote = Store.oversized(loaded)
+    root.draft = Store.clampText(loaded)
+    root.lastSavedText = root.draft
+    editor.text = root.draft
+    root.restoring = false
+    root.conflict = false
+    root.conflictDiskText = ""
+    root.saveError = false
+  }
+
+  function reloadFromDisk() {
+    if (!root.conflict) return
+    root.applyLoaded(root.conflictDiskText)
+  }
+
+  function overwriteDisk() {
+    if (!root.conflict) return
+    root.lastSavedText = root.conflictDiskText
+    root.conflict = false
+    root.conflictDiskText = ""
+    root.saveError = false
+    root.flush()
   }
 
   function flushNow() {
@@ -237,10 +387,17 @@ Item {
       exportFile.setText(root.pendingExportText)
     } else {
       root.pendingText = root.pendingExportText
-      // Setting equal text makes FileView no-op (no saved/failed signal), which
-      // would leave writeInFlight stuck; only touch the view when a write is
-      // needed or already in flight.
-      if (root.pendingText !== root.lastSavedText || root.writeInFlight) {
+      if (root.conflict && root.pendingText === root.conflictDiskText) {
+        // The draft already matches the external file; nothing to write.
+        root.lastSavedText = root.pendingText
+        root.conflict = false
+        root.conflictDiskText = ""
+      } else if (root.pendingText !== root.lastSavedText || root.writeInFlight) {
+        // setText cancels any in-flight check read, so drop its state.
+        root.resetDiskCheck()
+        // Setting equal text makes FileView no-op (no saved/failed signal),
+        // which would leave writeInFlight stuck; only touch the view when a
+        // write is needed or already in flight.
         root.writeInFlight = true
         root.inSetText = true
         noteFile.setText(root.pendingText)
@@ -269,35 +426,51 @@ Item {
     id: noteFile
     path: root.notePath
     atomicWrites: true
+    watchChanges: true
     printErrors: false
+    onFileChanged: root.onNoteFileChanged()
     onLoaded: {
-      if (root.skipNextLoad) { root.skipNextLoad = false; return }
-      root.restoring = true
-      var loaded = text()
-      root.readFailed = false
-      if (Store.oversized(loaded)) {
-        // Show the note read-only with only the clamped prefix kept in the
-        // buffer, so an oversized file cannot pin its whole content in the
-        // shell. Save as is disabled for it: move or trim the note with a
-        // regular editor.
-        root.oversizedNote = true
-        root.draft = Store.clampText(loaded)
-        root.lastSavedText = root.draft
-        editor.text = root.draft
-      } else {
-        root.oversizedNote = false
-        root.draft = Store.clampText(loaded)
-        root.lastSavedText = root.draft
-        editor.text = root.draft
+      root.noteLoading = false
+      if (root.skipNextLoad) {
+        root.skipNextLoad = false
+        root.switchingPath = false
+        root.scheduleWatchCheck()
+        return
       }
+      if (root.diskCheckMode !== "") {
+        var loaded = text()
+        var mode = root.diskCheckMode
+        var path = root.notePath
+        // Deferred: starting a write or reload inside loaded() races
+        // operationFinished clearing liveOperation.
+        Qt.callLater(function() { root.finishDiskCheck(loaded, mode, path) })
+        return
+      }
+      root.applyLoaded(text())
       root.switchingPath = false
-      root.restoring = false
-      root.saveError = false
+      root.scheduleWatchCheck()
     }
     onLoadFailed: function(error) {
-      if (root.skipNextLoad) { root.skipNextLoad = false; return }
+      root.noteLoading = false
+      if (root.skipNextLoad) {
+        root.skipNextLoad = false
+        root.switchingPath = false
+        root.scheduleWatchCheck()
+        return
+      }
+      if (root.diskCheckMode !== "") {
+        var err = error
+        var mode = root.diskCheckMode
+        var path = root.notePath
+        Qt.callLater(function() {
+          root.finishDiskCheck(err === FileViewError.FileNotFound ? "" : null, mode, path)
+        })
+        return
+      }
       root.restoring = true
       root.oversizedNote = false
+      root.conflict = false
+      root.conflictDiskText = ""
       if (error === FileViewError.FileNotFound) {
         // A missing note is a new note: the buffer starts empty and editable.
         root.readFailed = false
@@ -316,6 +489,7 @@ Item {
       }
       root.switchingPath = false
       root.restoring = false
+      root.scheduleWatchCheck()
     }
     onSaved: {
       // A saved() arriving while setText is on the stack belongs to a
@@ -326,12 +500,16 @@ Item {
       // the live draft, so a revert during the write stays dirty and resaves.
       root.lastSavedText = root.pendingText
       root.saveError = false
+      root.conflict = false
+      root.conflictDiskText = ""
       if (root.dirty) saveTimer.restart()
+      root.scheduleWatchCheck()
     }
     onSaveFailed: function(error) {
       root.writeInFlight = false
       root.lastFailedText = root.pendingText
       root.saveError = true
+      root.scheduleWatchCheck()
     }
   }
 
@@ -372,12 +550,25 @@ Item {
         // Export confirmed on disk: adopt it as the default. The repath load
         // is skipped so edits made while the export ran are preserved; the
         // verified export text becomes the saved baseline.
-        root.skipNextLoad = true
+        var adoptPath = root.pendingMakeDefault
+        var pathChanged = adoptPath !== root.defaultPath
+        var loadInFlight = root.noteLoading || root.diskCheckBusy || root.switchingPath
+        root.resetDiskCheck()
         root.lastSavedText = Store.clampText(root.pendingDefaultText)
-        root.defaultPath = root.pendingMakeDefault
+        if (pathChanged) {
+          root.skipNextLoad = true
+          root.noteLoading = true
+          root.defaultPath = adoptPath
+        } else if (loadInFlight) {
+          // A read for the adopted path is already in flight; skip it so the
+          // exported draft stays in place.
+          root.skipNextLoad = true
+        }
         root.pendingMakeDefault = ""
         root.pendingDefaultText = ""
         root.exportBusy = false
+        root.conflict = false
+        root.conflictDiskText = ""
         root.saveConfig()
         root.saveError = false
       } else {
@@ -441,7 +632,7 @@ Item {
 
           Text {
             textFormat: Text.PlainText
-            visible: root.dirty && !root.saveError
+            visible: root.dirty && !root.saveError && !root.conflict
             text: qsTr("Unsaved")
             color: root.accentColor
             font.family: Style.font.family
@@ -479,6 +670,34 @@ Item {
           Button {
             text: qsTr("Close")
             onClicked: root.dismiss()
+            Layout.alignment: Qt.AlignVCenter
+          }
+        }
+
+        RowLayout {
+          visible: root.conflict
+          Layout.fillWidth: true
+          spacing: Style.spacing.md
+
+          Text {
+            textFormat: Text.PlainText
+            text: qsTr("Changed on disk")
+            color: Commons.Color.urgent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
+          }
+
+          Button {
+            text: qsTr("Reload")
+            onClicked: root.reloadFromDisk()
+            Layout.alignment: Qt.AlignVCenter
+          }
+
+          Button {
+            text: qsTr("Overwrite")
+            onClicked: root.overwriteDisk()
             Layout.alignment: Qt.AlignVCenter
           }
         }

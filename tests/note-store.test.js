@@ -113,6 +113,32 @@ test("noteDirectory returns the parent directory", function () {
   assert.strictEqual(Store.noteDirectory("/a/b/Inbox.md"), "/a/b");
 });
 
+test("diskState reports unchanged when the disk matches the baseline", function () {
+  assert.strictEqual(Store.diskState("hello", "hello", "hello"), "unchanged");
+});
+
+test("diskState reports in-sync when the disk already matches the draft", function () {
+  assert.strictEqual(Store.diskState("new", "old", "new"), "in-sync");
+});
+
+test("diskState adopts an external edit when the draft is clean", function () {
+  assert.strictEqual(Store.diskState("old", "old", "external"), "adopt");
+});
+
+test("diskState reports conflict when both the draft and the disk changed", function () {
+  assert.strictEqual(Store.diskState("mine", "base", "theirs"), "conflict");
+});
+
+test("diskState clamps the draft before comparing", function () {
+  var big = "x".repeat(Store.MAX_BYTES + 10);
+  assert.strictEqual(Store.diskState(big, "old", Store.clampText(big)), "in-sync");
+});
+
+test("diskState treats an oversized draft at the cap as a conflict", function () {
+  var atCap = "x".repeat(Store.MAX_BYTES);
+  assert.strictEqual(Store.diskState(atCap + "y", atCap, "external"), "conflict");
+});
+
 if (failures) {
   console.error("\n" + failures + " test(s) failed");
   process.exit(1);
