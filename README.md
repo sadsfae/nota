@@ -117,6 +117,10 @@ updates this key for you when you tick `Use as default`.
 - The stored file is never truncated or reordered. A note past the 256 KiB cap
   opens read-only and shows only the first 256 KiB in the card, and `Save as...`
   is disabled for it; move or trim such a note with a regular editor.
+- The note file is watched. An edit made in another editor loads into the card
+  when the draft has no unsaved changes. If both the draft and the file changed,
+  autosave stops and the card offers `Reload` (discard the draft and load the
+  file) or `Overwrite` (replace the file with the draft).
 - If the destination already has text and you ask Nota to write there, the card
   loads it and your edit replaces the whole buffer, as a single-file scratch
   note should.

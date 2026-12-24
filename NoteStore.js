@@ -92,6 +92,19 @@ function oversized(text) {
   return utf8Length(String(text || "")) > MAX_BYTES;
 }
 
+// What the on-disk note means for the current draft: unchanged (matches the
+// saved baseline), in-sync (matches the draft), adopt (external edit while the
+// draft is clean), or conflict (external edit while the draft also changed).
+// A draft past the cap is dirty even when its clamped prefix equals the
+// baseline, so it never counts as clean.
+function diskState(draft, savedText, diskText) {
+  var clamped = clampText(draft);
+  if (diskText === savedText) return "unchanged";
+  if (diskText === clamped) return "in-sync";
+  if (clamped === savedText && !oversized(draft)) return "adopt";
+  return "conflict";
+}
+
 // Clamp a top-left position so a card of cardW x cardH stays entirely on a
 // viewport of viewportW x viewportH, leaving `margin` (default Style.gapsOut)
 // on each side.
@@ -130,6 +143,7 @@ if (typeof module !== "undefined") {
     DEFAULT_PATH: DEFAULT_PATH,
     expandPath: expandPath,
     needsWrite: needsWrite,
+    diskState: diskState,
     normalizeAutosaveMs: normalizeAutosaveMs,
     normalizeConfig: normalizeConfig,
     clampBytes: clampBytes,
